@@ -150,7 +150,9 @@ export async function fetchVideoData({
       });
 
   logger.debug('Server response:', serverResponse);
-  setInCache({ data: serverResponse, url: siteUrl, body, logger }).then();
+  if (serverResponse.success) {
+    setInCache({ data: serverResponse, url: siteUrl, body, logger }).then();
+  }
 
   return serverResponse;
 }
