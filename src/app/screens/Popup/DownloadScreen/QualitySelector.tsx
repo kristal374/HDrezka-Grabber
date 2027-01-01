@@ -32,7 +32,8 @@ import {
 import { useAppDispatch, useAppSelector } from './store/store';
 import { selectCurrentVoiceOver } from './store/VoiceOverSelector.slice';
 
-const PREMIUM_CONTENT_STUB_SIZE = 7949309;
+// Без премиума сервер вместо видео отдаёт короткий ролик-заглушку (около 8 МБ)
+const PREMIUM_STUB_MAX_SIZE = 10 * 1024 * 1024;
 
 export function QualitySelector() {
   const dispatch = useAppDispatch();
@@ -161,7 +162,8 @@ export function QualitySelector() {
               qualitiesList[targetQuality]?.isPremContent === true;
             const isLockedContent =
               isPremContent &&
-              qualityInfo?.fileSize === PREMIUM_CONTENT_STUB_SIZE;
+              !!qualityInfo?.fileSize &&
+              qualityInfo.fileSize < PREMIUM_STUB_MAX_SIZE;
             const realResolutionPill = isDifferentQuality ? (
               <span
                 className={cn(
