@@ -166,9 +166,11 @@ class HDrezkaLoaderImplementation implements SiteLoaderInstance {
 
   async getVideoUrl({
     useCache = true,
+    canReduceAvailableQuality = true,
     logger = globalThis.logger,
   }: {
     useCache?: boolean;
+    canReduceAvailableQuality?: boolean;
     logger?: Logger;
   }): Promise<string | null> {
     logger.info('Attempting to get video link.');
@@ -205,6 +207,7 @@ class HDrezkaLoaderImplementation implements SiteLoaderInstance {
       const urlItem = await getOriginalUrlItem({ request, logger });
       if ((urlItem.fileSize ?? 0) > 0) return urlItem.url;
       logger.warning('"urlItem" is empty - skip.');
+      if (!canReduceAvailableQuality) return null;
     }
 
     if (settings.actionOnNoQuality !== 'reduce_quality') return null;

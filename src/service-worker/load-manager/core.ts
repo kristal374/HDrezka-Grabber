@@ -14,6 +14,7 @@ import {
 } from '@/service-worker/load-manager/inside-state-controller';
 import { clearCache } from '@/service-worker/network-layer/cache';
 import siteLoaderFactory from '@/service-worker/site-loader/factory';
+import type { SiteLoaderInstance } from '@/service-worker/site-loader/site-loader-interface';
 import type { Downloads } from 'webextension-polyfill';
 import { QueueController } from './queue';
 
@@ -210,6 +211,39 @@ export class DownloadManager {
     this.startNextDownload({ logger }).then();
   }
 
+  private async resolveFileUrl({
+    siteLoadItem,
+    fileItem,
+    useCache = true,
+    logger = globalThis.logger,
+  }: {
+    siteLoadItem: SiteLoaderInstance;
+    fileItem: FileItem;
+    useCache?: boolean;
+    logger?: Logger;
+  }): Promise<string | null> {
+    // Получает ссылку на файл. Любая ошибка равносильна отсутствию ссылки,
+    // тогда сработает стандартный механизм повторных попыток
+    try {
+      if (fileItem.fileType === 'subtitle') {
+        return await siteLoadItem.getSubtitlesUrl({ useCache, logger });
+      }
+
+      // Сервер может не ответить из-за временного сбоя, поэтому снижаем
+      // качество только когда попытки получить желаемое качество исчерпаны
+      const isLastAttempt =
+        fileItem.retryAttempts >= settings.maxFallbackAttempts;
+      return await siteLoadItem.getVideoUrl({
+        useCache,
+        canReduceAvailableQuality: isLastAttempt,
+        logger,
+      });
+    } catch (error) {
+      logger.error('Failed to get file url:', error);
+      return null;
+    }
+  }
+
   private async prepareDownload({
     nextLoadItemId,
     logger = globalThis.logger,
@@ -252,10 +286,11 @@ export class DownloadManager {
 
     targetFile.status = loadItem.status;
     if (targetFile.status === LoadStatus.InitiatingDownload) {
-      targetFile.url =
-        targetFile.fileType === 'video'
-          ? await siteLoadItem.getVideoUrl({ logger })
-          : await siteLoadItem.getSubtitlesUrl({ logger });
+      targetFile.url = await this.resolveFileUrl({
+        siteLoadItem,
+        fileItem: targetFile,
+        logger,
+      });
     }
 
     await indexedDBObject.put('fileStorage', targetFile);
@@ -772,10 +807,11 @@ export class DownloadManager {
         const siteLoader = siteLoaderFactory[loadItem.siteType];
         const siteLoadItem = await siteLoader.build(loadItem);
 
-        nextFileItem.url =
-          nextFileItem.fileType === 'video'
-            ? await siteLoadItem.getVideoUrl({ logger })
-            : await siteLoadItem.getSubtitlesUrl({ logger });
+        nextFileItem.url = await this.resolveFileUrl({
+          siteLoadItem,
+          fileItem: nextFileItem,
+          logger,
+        });
 
         await indexedDBObject.put('fileStorage', nextFileItem);
       } else {
@@ -1119,10 +1155,12 @@ export class DownloadManager {
     const siteLoader = siteLoaderFactory[loadItem.siteType];
     const siteLoadItem = await siteLoader.build(loadItem);
 
-    targetFile.url =
-      targetFile.fileType === 'video'
-        ? await siteLoadItem.getVideoUrl({ useCache: false, logger })
-        : await siteLoadItem.getSubtitlesUrl({ useCache: false, logger });
+    targetFile.url = await this.resolveFileUrl({
+      siteLoadItem,
+      fileItem: targetFile,
+      useCache: false,
+      logger,
+    });
 
     await indexedDBObject.put('fileStorage', targetFile);
 
