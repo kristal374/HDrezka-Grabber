@@ -1,7 +1,6 @@
 import { decodeSubtitleURL, getTargetSubtitle } from '@/lib/link-processing';
 import type { Subtitle, SubtitleInfo } from '@/lib/types';
 import { createAction, createReducer } from '@reduxjs/toolkit';
-import equal from 'fast-deep-equal/es6';
 import { AppState } from './store';
 
 export const setSubtitleListAction = createAction<{
@@ -39,22 +38,16 @@ export const subtitleReducer = createReducer(initialSubtitle, (builder) => {
     if (subtitleArray === null) {
       state.subtitle = null;
       state.downloadSubtitle = false;
-    } else if (
-      state.subtitle !== null &&
-      subtitleArray.filter((subtitle) => equal(subtitle, state.subtitle ?? {}))
-        .length === 0
-    ) {
-      const targetSubtitleItem = getTargetSubtitle(
-        subtitleArray,
-        state.subtitle!.code,
-      );
-      logger.debug('Set new subtitle:', targetSubtitleItem);
-      state.subtitle = targetSubtitleItem;
     } else {
-      const targetSubtitleItem = getTargetSubtitle(
-        subtitleArray,
-        action.payload.subtitlesInfo!.subtitle_def as string,
-      );
+      // Сохраняем выбранный пользователем язык, если он всё ещё доступен
+      const targetSubtitleItem =
+        (state.subtitle &&
+          getTargetSubtitle(subtitleArray, state.subtitle.code)) ??
+        getTargetSubtitle(
+          subtitleArray,
+          action.payload.subtitlesInfo!.subtitle_def as string,
+        ) ??
+        subtitleArray[0];
       logger.debug('Set new subtitle:', targetSubtitleItem);
       state.subtitle = targetSubtitleItem;
     }

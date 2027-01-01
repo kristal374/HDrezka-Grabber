@@ -1,15 +1,25 @@
 import {
+  selectMovieInfo,
   setMovieInfoAction,
   setUseCloudflareBypassAction,
 } from '@/app/screens/Popup/DownloadScreen/store/DownloadScreen.slice';
-import { setDefaultSeasonsAction } from '@/app/screens/Popup/DownloadScreen/store/EpisodeRangeSelector.slice';
+import {
+  selectEpisodeFrom,
+  selectSeasonFrom,
+  setDefaultSeasonsAction,
+  setSeasonsAction,
+} from '@/app/screens/Popup/DownloadScreen/store/EpisodeRangeSelector.slice';
 import {
   setCurrentQualityAction,
   setQualitiesListAction,
 } from '@/app/screens/Popup/DownloadScreen/store/QualitySelector.slice';
-import { useAppDispatch } from '@/app/screens/Popup/DownloadScreen/store/store';
+import {
+  useAppDispatch,
+  useAppStore,
+} from '@/app/screens/Popup/DownloadScreen/store/store';
 import { setSubtitleListAction } from '@/app/screens/Popup/DownloadScreen/store/SubtitleSelector.slice';
 import {
+  selectCurrentVoiceOver,
   setVoiceOverAction,
   setVoiceOverListAction,
 } from '@/app/screens/Popup/DownloadScreen/store/VoiceOverSelector.slice';
@@ -31,10 +41,12 @@ import type {
   SerialFields,
   VoiceOverInfo,
 } from '@/lib/types';
+import equal from 'fast-deep-equal/es6';
 import { useContext, useEffect } from 'react';
 
 export function useInitData() {
   const dispatch = useAppDispatch();
+  const store = useAppStore();
   const { tabId, pageType } = useContext(PopupInitialDataContext)!;
 
   useEffect(() => {
@@ -46,11 +58,29 @@ export function useInitData() {
       const voiceOverList = await getVoiceOverList(tabId!);
       if (!voiceOverList) return;
 
-      const seasons = await getSeasons(tabId!, pageType);
+      let seasons = await getSeasons(tabId!, pageType);
 
-      const defaultSeason = (movieInfo?.data as SerialData).season;
-      const defaultEpisode = (movieInfo?.data as SerialData).episode;
-      const voiceOver = getTargetVoiceOver(pageType, movieInfo, voiceOverList)!;
+      const pageVoiceOver = getTargetVoiceOver(
+        pageType,
+        movieInfo,
+        voiceOverList,
+      )!;
+
+      // Если состояние попапа было восстановлено и на странице с тех пор ничего
+      // не поменялось - сохраняем озвучку и диапазон, выбранные пользователем
+      const state = store.getState();
+      const savedVoiceOver = selectCurrentVoiceOver(state);
+      const keepSelection =
+        equal(selectMovieInfo(state)?.data, movieInfo.data) &&
+        voiceOverList.some((item) => equal(item, savedVoiceOver));
+
+      const voiceOver = keepSelection ? savedVoiceOver! : pageVoiceOver;
+      const defaultSeason =
+        (keepSelection && selectSeasonFrom(state)) ||
+        (movieInfo.data as SerialData).season;
+      const defaultEpisode =
+        (keepSelection && selectEpisodeFrom(state)) ||
+        (movieInfo.data as SerialData).episode;
 
       const defaultFields = {
         id: movieInfo.data.id,
@@ -74,6 +104,27 @@ export function useInitData() {
         ...(pageType === 'SERIAL' ? serialField : filmsField),
       });
 
+      if (seasons && voiceOver.id !== pageVoiceOver.id) {
+        // На странице указан список серий для другой озвучки
+        const { seasons: voiceOverSeasons } = await updatePlayerInfo(
+          tabId!,
+          movieInfo.url,
+          { ...defaultFields, action: 'get_episodes' },
+        );
+        seasons = voiceOverSeasons ?? seasons;
+      }
+
+      // Пока мы ждали ответа, пользователь мог успеть изменить свой выбор
+      const currentState = store.getState();
+      if (
+        keepSelection &&
+        (!equal(selectCurrentVoiceOver(currentState), voiceOver) ||
+          selectSeasonFrom(currentState) !== selectSeasonFrom(state) ||
+          selectEpisodeFrom(currentState) !== selectEpisodeFrom(state))
+      ) {
+        return;
+      }
+
       dispatch(setMovieInfoAction({ movieInfo }));
       dispatch(
         setUseCloudflareBypassAction({
@@ -85,12 +136,16 @@ export function useInitData() {
         setSubtitleListAction({ subtitlesInfo: actualPlayerInfo.subtitle }),
       );
       dispatch(setQualitiesListAction({ stream: actualPlayerInfo.streams }));
-      dispatch(setCurrentQualityAction({ quality: movieInfo.quality }));
+      if (!keepSelection) {
+        dispatch(setCurrentQualityAction({ quality: movieInfo.quality }));
+      }
 
       dispatch(setVoiceOverListAction({ voiceOverList }));
       dispatch(setVoiceOverAction({ voiceOver }));
 
-      if (seasons) {
+      if (seasons && keepSelection) {
+        dispatch(setSeasonsAction({ seasons }));
+      } else if (seasons) {
         dispatch(
           setDefaultSeasonsAction({ seasons, defaultSeason, defaultEpisode }),
         );

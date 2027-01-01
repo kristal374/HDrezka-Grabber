@@ -1,4 +1,4 @@
-import { decodeVideoURL } from '@/lib/link-processing';
+import { decodeVideoURL, parseQuality } from '@/lib/link-processing';
 import { QualitiesList, type QualityItem, URLsContainer } from '@/lib/types';
 import { createAction, createReducer } from '@reduxjs/toolkit';
 import equal from 'fast-deep-equal/es6';
@@ -38,7 +38,7 @@ export const qualityReducer = createReducer(initialQualities, (builder) => {
     logger.debug('Set QualitiesList:', qualitiesList);
     if (qualitiesList !== null) {
       const qualities = Object.keys(qualitiesList) as QualityItem[];
-      if (state.quality && !qualities.includes(state.quality))
+      if (!state.quality || !qualities.includes(state.quality))
         state.quality = qualities.at(-1) as QualityItem;
     }
     state.qualitiesList = qualitiesList;
@@ -46,7 +46,15 @@ export const qualityReducer = createReducer(initialQualities, (builder) => {
   });
   builder.addCase(setCurrentQualityAction, (state, action) => {
     logger.debug('Set new quality:', action.payload.quality);
-    state.quality = action.payload.quality;
+    // Плеер может ещё не знать качество, или вернуть его в виде HTML-разметки
+    const quality = action.payload.quality
+      ? parseQuality(action.payload.quality)
+      : null;
+    const qualities = Object.keys(state.qualitiesList ?? {}) as QualityItem[];
+    state.quality =
+      quality && (!qualities.length || qualities.includes(quality))
+        ? quality
+        : (qualities.at(-1) ?? null);
   });
   builder.addCase(addQualityInfoAction, (state, action) => {
     logger.debug('Add qualityInfo item(s):', action.payload.qualityInfo);

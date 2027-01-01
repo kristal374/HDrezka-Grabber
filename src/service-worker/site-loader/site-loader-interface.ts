@@ -37,9 +37,11 @@ export interface SiteLoaderInstance {
 
   getVideoUrl({
     useCache,
+    canReduceAvailableQuality,
     logger,
   }: {
     useCache?: boolean;
+    canReduceAvailableQuality?: boolean;
     logger?: Logger;
   }): Promise<string | null>;
 

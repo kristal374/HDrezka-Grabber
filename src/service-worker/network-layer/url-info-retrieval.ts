@@ -13,10 +13,20 @@ import {
   abortFetch,
   makeModifyFetch,
 } from '@/service-worker/network-layer/modify-fetch';
+import { RequestLimiter } from '@/service-worker/network-layer/request-limiter';
 import {
   probeVideoFile,
   stopVideoReader,
 } from '@/service-worker/network-layer/video-file-helpers';
+
+// Видеосервер может подолгу не отвечать на новые подключения, особенно если
+// их много (например через VPN). Поэтому не открываем много подключений сразу
+// и даём каждому достаточно времени, прежде чем повторить запрос
+const PROBE_MAX_PARALLEL = 2;
+const PROBE_MAX_ATTEMPTS = 3;
+const PROBE_TIME_LIMIT = 12_000;
+
+const probeLimiter = new RequestLimiter(PROBE_MAX_PARALLEL);
 
 const dedupeUrlMap = new Map<string, Promise<URLItem>>();
 
@@ -105,6 +115,11 @@ export async function getOriginalUrlItem({
     });
 }
 
+function isConnectionError(error: unknown) {
+  // Сетевой сбой или истёкшее время ожидания, но не отмена и не ответ с ошибкой
+  return error instanceof TypeError || String(error).includes('Timeout.');
+}
+
 async function fetchVideoInfoOrWaitFor({
   videoUrl,
   sourceUrl,
@@ -119,7 +134,11 @@ async function fetchVideoInfoOrWaitFor({
   const existing = dedupeUrlMap.get(videoUrl);
   if (existing) return existing;
 
-  const [getFinallyUrl, modifiedFetch] = makeModifyFetch({ sourceUrl, logger });
+  const [getFinallyUrl, modifiedFetch] = makeModifyFetch({
+    sourceUrl,
+    timeLimit: PROBE_TIME_LIMIT,
+    logger,
+  });
 
   const onSizeReceived = (fileSize: number) => {
     browser.runtime
@@ -141,14 +160,29 @@ async function fetchVideoInfoOrWaitFor({
       .catch(() => {});
   };
 
-  const promise = probeVideoFile({
-    videoUrl,
-    fetchFn: modifiedFetch,
-    onlySize,
-    onSizeReceived,
-    onResolutionReceived: onlySize ? undefined : onResolutionReceived,
-    logger,
-  })
+  const probeWithRetries = async () => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await probeVideoFile({
+          videoUrl,
+          fetchFn: modifiedFetch,
+          onlySize,
+          onSizeReceived,
+          onResolutionReceived: onlySize ? undefined : onResolutionReceived,
+          logger,
+        });
+      } catch (error) {
+        if (attempt >= PROBE_MAX_ATTEMPTS || !isConnectionError(error)) {
+          throw error;
+        }
+        logger.warning(`Probe attempt ${attempt} failed. Trying again.`);
+      }
+    }
+  };
+
+  // Запросы для самих загрузок (onlySize) важнее, чем данные для попапа
+  const promise = probeLimiter
+    .run(probeWithRetries, onlySize ? 1 : 0)
     .then((result) => {
       const urlItem: URLItem = { url: getFinallyUrl(), ...result };
       if (urlItem.fileSize) {

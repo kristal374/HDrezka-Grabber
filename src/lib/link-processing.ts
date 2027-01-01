@@ -87,11 +87,12 @@ export function getTargetSubtitle(subtitles: Subtitle[], codeLang: string) {
 }
 
 function extractQualityDetail(rawItem: string) {
-  const qualityItem = rawItem.match(/\[.*?]/)![0].slice(1, -1);
+  const qualityMatch = rawItem.match(/\[.*?]/)!;
+  const qualityItem = qualityMatch[0].slice(1, -1);
   const qualityName = parseQuality(qualityItem);
 
   const qualityURLs = rawItem
-    .slice(qualityItem.length)
+    .slice(qualityMatch.index! + qualityMatch[0].length)
     .split(/\sor\s/)
     .map((item) => item.trim());
 

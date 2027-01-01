@@ -1,4 +1,4 @@
-import type { SeasonsWithEpisodesList } from '@/lib/types';
+import type { CurrentEpisode, SeasonsWithEpisodesList } from '@/lib/types';
 import { createAction, createReducer } from '@reduxjs/toolkit';
 import equal from 'fast-deep-equal/es6';
 import { AppState } from './store';
@@ -33,6 +33,22 @@ export const setEpisodeToAction = createAction<{
   value: string;
 }>('serial/setEpisodeTo');
 
+export function findStartEpisode(
+  seasons: SeasonsWithEpisodesList,
+  seasonID: string,
+  episodeID: string,
+): CurrentEpisode {
+  // Ищет желаемый эпизод в списке, если его нет - возвращает ближайшую замену
+  const targetSeason = seasonID in seasons ? seasonID : Object.keys(seasons)[0];
+  const episodes = seasons[targetSeason].episodes;
+  const isAvailable =
+    targetSeason === seasonID && episodes.some((e) => e.id === episodeID);
+  return {
+    seasonID: targetSeason,
+    episodeID: isAvailable ? episodeID : episodes[0].id,
+  };
+}
+
 const initialSerial: {
   seasons: SeasonsWithEpisodesList | null;
   range: SeasonsWithEpisodesList | null;
@@ -60,20 +76,31 @@ export const serialReducer = createReducer(initialSerial, (builder) => {
     const seasonsList = action.payload.seasons;
     logger.debug('Set new seasons:', seasonsList);
     if (seasonsList !== null) {
-      const startSeason = Object.keys(seasonsList)[0];
-      const startEpisode = seasonsList[startSeason].episodes[0].id;
-      state.seasonFrom = startSeason;
-      state.episodeFrom = startEpisode;
-      if (
-        !(
-          state.seasonTo in seasonsList &&
-          seasonsList[state.seasonTo].episodes
-            .map((e) => e.id)
-            .includes(state.episodeTo)
-        )
-      ) {
-        state.seasonTo = '-2';
-        state.episodeTo = '';
+      // Сохраняем выбранный диапазон, если он доступен в новом списке
+      const { seasonID, episodeID } = findStartEpisode(
+        seasonsList,
+        state.seasonFrom,
+        state.episodeFrom,
+      );
+      state.seasonFrom = seasonID;
+      state.episodeFrom = episodeID;
+
+      if (Number(state.seasonTo) >= 0) {
+        if (
+          !(state.seasonTo in seasonsList) ||
+          Number(state.seasonTo) < Number(seasonID)
+        ) {
+          state.seasonTo = seasonID;
+          state.episodeTo = '';
+        }
+        const episodes = seasonsList[state.seasonTo].episodes;
+        const isAvailable = episodes.some((e) => e.id === state.episodeTo);
+        const isBeforeStart =
+          state.seasonTo === seasonID &&
+          Number(state.episodeTo) < Number(episodeID);
+        if (!isAvailable || isBeforeStart) {
+          state.episodeTo = episodes.at(-1)!.id;
+        }
       }
     }
     state.seasons = seasonsList;

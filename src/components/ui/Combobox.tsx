@@ -40,6 +40,7 @@ interface ComboboxProps {
   value?: string;
   onValueChange?: (value: string) => void;
   onValueHover?: (value: string) => void;
+  onOpenChange?: (isOpen: boolean) => void;
   needSearch?: boolean;
   showChevron?: boolean;
   title?: string;
@@ -59,6 +60,7 @@ export function Combobox({
   value = '',
   onValueChange,
   onValueHover,
+  onOpenChange,
   needSearch,
   showChevron,
   title,
@@ -86,6 +88,7 @@ export function Combobox({
       autoHighlight={true}
       inputValue={inputValue}
       onInputValueChange={setInputValue}
+      onOpenChange={(isOpen) => onOpenChange?.(isOpen)}
       onValueChange={(item) => {
         if (item) onValueChange?.(item.value);
       }}

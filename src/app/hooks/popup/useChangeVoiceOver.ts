@@ -3,7 +3,12 @@ import {
   selectUseCloudflareBypass,
   setCurrentEpisodeAction,
 } from '@/app/screens/Popup/DownloadScreen/store/DownloadScreen.slice';
-import { setSeasonsAction } from '@/app/screens/Popup/DownloadScreen/store/EpisodeRangeSelector.slice';
+import {
+  findStartEpisode,
+  selectEpisodeFrom,
+  selectSeasonFrom,
+  setSeasonsAction,
+} from '@/app/screens/Popup/DownloadScreen/store/EpisodeRangeSelector.slice';
 import { setQualitiesListAction } from '@/app/screens/Popup/DownloadScreen/store/QualitySelector.slice';
 import {
   useAppDispatch,
@@ -15,7 +20,13 @@ import {
   setVoiceOverAction,
 } from '@/app/screens/Popup/DownloadScreen/store/VoiceOverSelector.slice';
 import { PopupInitialDataContext } from '@/html/popup';
-import type { ActualVideoData, DataForUpdate, Message } from '@/lib/types';
+import type {
+  ActualVideoData,
+  CurrentEpisode,
+  DataForUpdate,
+  Message,
+  QueryData,
+} from '@/lib/types';
 import equal from 'fast-deep-equal/es6';
 import { useContext, useEffect, useState } from 'react';
 
@@ -28,41 +39,69 @@ export function useChangeVoiceOver() {
   const voiceOver = useAppSelector(selectCurrentVoiceOver);
   const [previousVoiceOver, setPreviousVoiceOver] = useState(voiceOver);
 
-  const updateVoiceOver = async (): Promise<ActualVideoData> => {
+  const getSelectedEpisode = () =>
+    dispatch((_dispatch, getState) => ({
+      seasonID: selectSeasonFrom(getState()),
+      episodeID: selectEpisodeFrom(getState()),
+    }));
+
+  const updateVoiceOver = async (): Promise<
+    ActualVideoData & { currentEpisode?: CurrentEpisode }
+  > => {
     if (!movieInfo || !voiceOver) {
       throw new Error('Absent movieInfo or voiceOver.');
     }
 
-    return (await browser.runtime.sendMessage<Message<DataForUpdate>>({
-      type: 'updateVideoInfo',
-      message: {
-        tabId: tabId!,
-        useCloudflareBypass,
-        siteURL: movieInfo.url,
-        movieData:
-          pageType === 'SERIAL'
-            ? {
-                id: movieInfo.data.id,
-                translator_id: voiceOver.id,
-                favs: movieInfo.data.favs,
-                action: 'get_episodes',
-              }
-            : {
-                id: movieInfo.data.id,
-                translator_id: voiceOver.id,
-                is_camrip: voiceOver.is_camrip!,
-                is_ads: voiceOver.is_ads!,
-                is_director: voiceOver.is_director!,
-                favs: movieInfo.data.favs,
-                action: 'get_movie',
-              },
-      },
-    })) as ActualVideoData;
+    const request = async (movieData: QueryData) =>
+      (await browser.runtime.sendMessage<Message<DataForUpdate>>({
+        type: 'updateVideoInfo',
+        message: {
+          tabId: tabId!,
+          useCloudflareBypass,
+          siteURL: movieInfo.url,
+          movieData,
+        },
+      })) as ActualVideoData;
+
+    const fields = {
+      id: movieInfo.data.id,
+      translator_id: voiceOver.id,
+      favs: movieInfo.data.favs,
+    };
+
+    if (pageType !== 'SERIAL') {
+      return await request({
+        ...fields,
+        is_camrip: voiceOver.is_camrip!,
+        is_ads: voiceOver.is_ads!,
+        is_director: voiceOver.is_director!,
+        action: 'get_movie',
+      });
+    }
+
+    const response = await request({ ...fields, action: 'get_episodes' });
+    if (!response.seasons) return response;
+
+    // Вместе со списком серий сервер присылает данные самой первой серии,
+    // поэтому данные для выбранной серии необходимо запросить отдельно
+    const selected = getSelectedEpisode();
+    const currentEpisode = findStartEpisode(
+      response.seasons,
+      selected.seasonID,
+      selected.episodeID,
+    );
+    const { subtitle, streams } = await request({
+      ...fields,
+      season: currentEpisode.seasonID,
+      episode: currentEpisode.episodeID,
+      action: 'get_stream',
+    });
+    return { ...response, subtitle, streams, currentEpisode };
   };
 
   useEffect(() => {
     // При обновлении озвучки мы должны обновить список эпизодов (если есть),
-    // после, мы должны установить стартовый сезон и эпизод. Вследствие чего
+    // сохранив при этом выбранный сезон и эпизод, если они доступны. Вследствие чего
     // должен измениться range, где мы для первого эпизода должны получить
     // список доступных качеств и субтитров. Но при этом все данные уже придут
     // актуальными с сервера и мы не должны обновлять данные эпизода.
@@ -89,11 +128,9 @@ export function useChangeVoiceOver() {
 
         if (response.seasons) {
           dispatch(setSeasonsAction({ seasons: response.seasons }));
-          const seasonID = Object.keys(response.seasons)[0];
-          const episodeID = response.seasons[seasonID].episodes[0].id;
           dispatch(
             setCurrentEpisodeAction({
-              currentEpisode: { seasonID, episodeID },
+              currentEpisode: response.currentEpisode ?? null,
             }),
           );
         }

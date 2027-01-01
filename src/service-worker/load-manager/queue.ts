@@ -469,6 +469,35 @@ export class QueueController {
     }
   }
 
+  async dropBrokenLoad({
+    loadItemId,
+    logger = globalThis.logger,
+  }: {
+    loadItemId: number;
+    logger?: Logger;
+  }) {
+    // Освобождает место в активных загрузках, если подготовка сорвалась
+    logger.info('Drop broken load:', loadItemId);
+
+    const index = this.activeDownloads.state.indexOf(loadItemId);
+    if (index !== -1) {
+      this.activeDownloads.update((state) => {
+        state.splice(index, 1);
+      });
+    }
+
+    const loadItem = (await indexedDBObject.getFromIndex(
+      'loadStorage',
+      'load_id',
+      loadItemId,
+    )) as LoadItem | undefined;
+    if (!loadItem || loadIsCompleted(loadItem.status)) return;
+
+    loadItem.status = LoadStatus.InitiationError;
+    await indexedDBObject.put('loadStorage', loadItem);
+    await this.skipDownload({ movieId: loadItem.movieId, logger });
+  }
+
   async successLoad({
     fileItem,
     logger = globalThis.logger,

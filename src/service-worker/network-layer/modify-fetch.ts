@@ -5,9 +5,11 @@ const inFlightFetches = new Map<string, AbortController>();
 
 export function makeModifyFetch({
   sourceUrl,
+  timeLimit = 10_000,
   logger = globalThis.logger,
 }: {
   sourceUrl?: string | URL;
+  timeLimit?: number;
   logger?: Logger;
 }): [() => string, typeof fetch] {
   let finallyUrl: string;
@@ -24,7 +26,7 @@ export function makeModifyFetch({
 
       inFlightFetches.set(urlToString(input), controller);
 
-      const timeout = setTimeout(() => controller.abort('Timeout.'), 10_000);
+      const timeout = setTimeout(() => controller.abort('Timeout.'), timeLimit);
       return await fetch(input, {
         ...init,
         signal: combinedSignal,

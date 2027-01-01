@@ -57,7 +57,9 @@ async function extractFilename() {
 
 async function extractQuality() {
   return {
-    quality: CDNPlayer?.api('quality'),
+    // The player may be missing or not ready yet (e.g. because of an ad blocker)
+    quality:
+      (typeof CDNPlayer !== 'undefined' && CDNPlayer?.api?.('quality')) || null,
   };
 }
 
@@ -94,10 +96,11 @@ async function extractInitialParameters() {
   const playerConfig = document.documentElement.outerHTML.match(
     /sof\.tv\.(.*?)\((\d+), (\d+), (\d+), (\d+), (\d+|false|true), '(.*?)', (false|true), (false|true), ({".*?":.*?})\);/,
   );
+  if (!playerConfig) return null;
+
   const playerInfo = JSON.parse(playerConfig[10]);
   const favs = document.getElementById('ctrl_favs')?.value || null;
 
-  if (!playerConfig) return null;
   if (playerConfig[1] === 'initCDNMoviesEvents') {
     const [
       _match,
