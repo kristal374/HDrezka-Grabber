@@ -14,7 +14,9 @@ import {
   storageChangeHandler,
 } from '@/service-worker/handlers';
 import { buildDownloadManager } from '@/service-worker/load-manager/constructor';
+import type { DownloadManager } from '@/service-worker/load-manager/core';
 import { onInstalledHandler } from '@/service-worker/updates';
+import type { Downloads } from 'webextension-polyfill';
 
 async function main() {
   let logger = globalThis.logger;
@@ -66,6 +68,36 @@ async function main() {
     browser.downloads.onCreated,
   );
 
+  // Браузер не начинает ни одну загрузку, пока не получит ответ от обработчика
+  // имени файла (или пока не истечёт время ожидания). Поэтому, как и остальные
+  // обработчики, он должен быть назначен синхронно: иначе событие, разбудившее
+  // service worker, потеряется, и задержка коснётся загрузок со всех сайтов
+  const { promise: readyDownloadManager, resolve: setReadyDownloadManager } =
+    Promise.withResolvers<DownloadManager>();
+  const determiningFilenameHandler = (
+    downloadItem: Downloads.DownloadItem,
+    suggest: Function,
+  ) => {
+    // Чужие загрузки отпускаем сразу, не дожидаясь инициализации
+    if (downloadItem.byExtensionId !== browser.runtime.id) return;
+
+    readyDownloadManager.then((downloadManager) => {
+      const isAsync = downloadManager.handleDeterminingFilenameEvent(
+        downloadItem,
+        suggest,
+      );
+      if (!isAsync) suggest();
+    });
+    return true;
+  };
+  // Когда начинается загрузка "рекомендует" имя для загружаемого файла.
+  // Актуально только для chrome и реализовано исключительно во избежание
+  // конфликтов с другими расширениями, которые могут назначать имена файлов.
+  // @ts-ignore
+  browser.downloads.onDeterminingFilename?.addListener(
+    determiningFilenameHandler,
+  );
+
   globalThis.indexedDBObject = await doDatabaseStuff();
   globalThis.settings = await getSettings();
 
@@ -81,13 +113,14 @@ async function main() {
     downloadManager.handleCreateEvent.bind(downloadManager),
   );
 
-  if (settings.trackEventsOnDeterminingFilename) {
+  setReadyDownloadManager(downloadManager);
+
+  if (!settings.trackEventsOnDeterminingFilename) {
+    // Браузер запоминает обработчик между запусками service worker,
+    // поэтому при отключённой настройке его необходимо явно удалить
     // @ts-ignore
-    browser.downloads.onDeterminingFilename?.addListener(
-      // Когда начинается загрузка "рекомендует" имя для загружаемого файла.
-      // Актуально только для chrome и реализовано исключительно во избежание
-      // конфликтов с другими расширениями, которые могут назначать имена файлов.
-      downloadManager.handleDeterminingFilenameEvent.bind(downloadManager),
+    browser.downloads.onDeterminingFilename?.removeListener(
+      determiningFilenameHandler,
     );
   }
 
