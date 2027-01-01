@@ -1,3 +1,4 @@
+import { getSettings } from '@/lib/storage';
 import { Settings } from '@/lib/types';
 import { compareVersions } from '@/lib/utils';
 import { getDownloadManager } from '@/service-worker/load-manager/constructor';
@@ -23,6 +24,7 @@ export async function onInstalledHandler(details: OnInstalledDetailsType) {
 
     if (needUpdate('1.0.0.57')) await migrateToV1_0_0_57();
     if (needUpdate('1.0.0.59')) await migrateToV1_0_0_59();
+    if (needUpdate('1.0.2.91')) await migrateToV1_0_2_91();
     if (needUpdate()) await migrateToNextVersion(nextVersion);
   }
 }
@@ -55,6 +57,18 @@ async function migrateToV1_0_0_59() {
     ];
     await browser.storage.local.set({ settings: newSettings });
   }
+}
+
+async function migrateToV1_0_2_91() {
+  // Видеосервер стал медленно принимать подключения, и прежнего
+  // значения по умолчанию (10 секунд) не хватает для старта загрузки
+  logger.debug('Update to version 1.0.2.91');
+  const currentSettings = await getSettings();
+  if (currentSettings.downloadStartTimeLimit !== 10_000) return;
+
+  await browser.storage.local.set({
+    settings: { ...currentSettings, downloadStartTimeLimit: 30_000 },
+  });
 }
 
 async function migrateToNextVersion(nextVersion: string) {

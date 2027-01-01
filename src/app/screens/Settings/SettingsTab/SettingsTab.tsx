@@ -431,6 +431,10 @@ export function SettingsTab() {
                 value: String(25 * 1000),
                 label: browser.i18n.getMessage('time_25s'),
               },
+              {
+                value: String(30 * 1000),
+                label: browser.i18n.getMessage('time_30s'),
+              },
             ]}
             width='8rem'
           />
