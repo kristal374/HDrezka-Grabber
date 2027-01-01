@@ -178,7 +178,35 @@ export class DownloadManager {
     logger.info('Next load item id:', nextLoadItemId);
     this.resourceLockManager
       .lock({ type: 'loadStorage', id: nextLoadItemId, priority: 10, logger })
-      .then(() => this.prepareDownload({ nextLoadItemId, logger }));
+      .then(() => this.prepareDownload({ nextLoadItemId, logger }))
+      .catch((error) =>
+        this.handlePrepareError({ loadItemId: nextLoadItemId, error, logger }),
+      );
+    this.startNextDownload({ logger }).then();
+  }
+
+  private async handlePrepareError({
+    loadItemId,
+    error,
+    logger = globalThis.logger,
+  }: {
+    loadItemId: number;
+    error: unknown;
+    logger?: Logger;
+  }) {
+    // Непредвиденная ошибка при подготовке не должна навсегда занимать место
+    // в списке активных загрузок, иначе вся очередь остановится
+    logger.critical('Error when preparing download:', error);
+
+    try {
+      await this.queueController.dropBrokenLoad({ loadItemId, logger });
+    } finally {
+      this.resourceLockManager.unlock({
+        type: 'loadStorage',
+        id: loadItemId,
+        logger,
+      });
+    }
     this.startNextDownload({ logger }).then();
   }
 
