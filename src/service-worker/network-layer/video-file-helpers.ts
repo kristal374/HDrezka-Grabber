@@ -199,7 +199,11 @@ export async function probeVideoFile({
     onSizeReceived?.(videoInfo.fileSize);
 
     if (settings.getRealQuality && !onlySize) {
-      const track = await input.getPrimaryVideoTrack();
+      // Размер уже известен, поэтому сбой при чтении разрешения не критичен
+      const track = await input.getPrimaryVideoTrack().catch((error) => {
+        logger.warning('Failed to read video resolution:', String(error));
+        return null;
+      });
 
       videoInfo.videoResolution = track
         ? { width: track.codedWidth, height: track.codedHeight }
