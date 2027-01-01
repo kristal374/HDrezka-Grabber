@@ -500,7 +500,39 @@ export class DownloadManager {
       targetFile.id,
     )) as FileItem;
 
+    if (
+      fileItem.status !== LoadStatus.StoppedByUser &&
+      this.isOutdatedDownload({ fileItem, downloadId: downloadItem.id, logger })
+    ) {
+      return;
+    }
+
     await this.createDownload({ fileItem, downloadItem, logger });
+  }
+
+  private isOutdatedDownload({
+    fileItem,
+    downloadId,
+    logger = globalThis.logger,
+  }: {
+    fileItem: FileItem;
+    downloadId: number;
+    logger?: Logger;
+  }): boolean {
+    // Загрузка, которая не успела начаться вовремя, отменяется и заменяется
+    // новой попыткой. Но FileItem ищется в том числе и по URL, поэтому события
+    // отменённой загрузки могут прервать новую попытку - игнорируем их.
+    // Вызывать только при захваченной блокировке: к этому моменту
+    // downloadId текущей попытки уже сохранён
+    if (fileItem.downloadId === downloadId) return false;
+
+    logger.warning('Ignore event of outdated download:', downloadId, fileItem);
+    this.resourceLockManager.unlock({
+      type: 'loadStorage',
+      id: fileItem.relatedLoadItemId,
+      logger,
+    });
+    return true;
   }
 
   async handleDownloadEvent(downloadDelta: OnChangedDownloadDeltaType) {
@@ -549,6 +581,16 @@ export class DownloadManager {
       'file_id',
       targetFile.id,
     )) as FileItem;
+
+    if (
+      this.isOutdatedDownload({
+        fileItem,
+        downloadId: downloadDelta.id,
+        logger,
+      })
+    ) {
+      return;
+    }
 
     if (downloadDelta.paused?.current === true) {
       await this.pauseDownload({ fileItem, logger });
