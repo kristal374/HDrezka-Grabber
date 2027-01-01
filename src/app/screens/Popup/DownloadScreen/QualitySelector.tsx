@@ -19,7 +19,7 @@ import {
 } from '@/lib/types';
 import { cn, formatBytes } from '@/lib/utils';
 import { TvMinimalPlayIcon } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import type { Runtime } from 'webextension-polyfill';
 import {
   addQualityInfoAction,
@@ -43,6 +43,8 @@ export function QualitySelector() {
   const qualitiesList = useAppSelector(selectQualitiesList);
   const qualitiesInfo = useAppSelector(selectQualityInfo);
   const currentVoiceOver = useAppSelector(selectCurrentVoiceOver);
+
+  const [listOpenCount, setListOpenCount] = useState(0);
 
   const getTargetQualityInfo = (qualityItem: QualityItem) => {
     return dispatch((_dispatch, getState) => {
@@ -70,14 +72,21 @@ export function QualitySelector() {
     if (!qualitiesList || !needToUpdate) return;
 
     let ignore = false;
-    Object.entries(qualitiesList).forEach(([key, value]) => {
+    // Чтобы не перегружать видеосервер, сразу запрашиваем данные только для
+    // выбранного качества, а для остальных - когда пользователь откроет список.
+    // Каждое открытие списка повторяет запросы, на которые сервер не ответил
+    const entries = Object.entries(qualitiesList)
+      .filter(([key]) => key === quality || listOpenCount > 0)
+      .sort(([a], [b]) => Number(b === quality) - Number(a === quality));
+    entries.forEach(([key, value]) => {
       const qualityItem = key as QualityItem;
       const qualityInfo = getTargetQualityInfo(qualityItem);
 
       const needFileSize =
         !qualityInfo?.fileSize && settings.displayQualitySize;
       const needResolution =
-        !qualityInfo?.videoResolution && settings.getRealQuality;
+        (!qualityInfo?.fileSize || qualityInfo.videoResolution === undefined) &&
+        settings.getRealQuality;
 
       if (!needFileSize && !needResolution) return;
 
@@ -104,7 +113,7 @@ export function QualitySelector() {
     return () => {
       ignore = true;
     };
-  }, [qualitiesList]);
+  }, [qualitiesList, quality, listOpenCount]);
 
   useEffect(() => {
     if (!qualitiesList) return;
@@ -143,6 +152,9 @@ export function QualitySelector() {
       </label>
       <Combobox
         id='qualities'
+        onOpenChange={(isOpen) => {
+          if (isOpen) setListOpenCount((count) => count + 1);
+        }}
         width='14.4rem'
         value={quality || Object.keys(qualitiesList).at(-1)}
         onValueChange={(v) =>
